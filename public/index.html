@@ -1,0 +1,875 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+    <title>タイムカード打刻くん</title>
+    <meta name="description" content="店舗用タブレット対応タイムカードアプリ。従業員が6桁のIDで出勤・退勤を打刻できます。" />
+
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['"Noto Sans JP"', 'Inter', 'sans-serif'],
+                        mono: ['"JetBrains Mono"', 'monospace'],
+                    }
+                }
+            }
+        }
+    </script>
+
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+        href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700;900&family=Inter:wght@400;600;700;900&family=JetBrains+Mono:wght@700&display=swap"
+        rel="stylesheet" />
+
+    <!-- React CDN -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+
+    <!-- Babel Standalone for JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <style>
+        * {
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body {
+            font-family: 'Noto Sans JP', 'Inter', sans-serif;
+        }
+
+        .animate-pop {
+            animation: pop 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+
+        @keyframes pop {
+            0% {
+                transform: scale(0.8);
+                opacity: 0;
+            }
+
+            100% {
+                transform: scale(1);
+                opacity: 1;
+            }
+        }
+
+        .animate-fade-in {
+            animation: fadeIn 0.3s ease-out;
+        }
+
+        @keyframes fadeIn {
+            0% {
+                opacity: 0;
+                transform: translateY(10px);
+            }
+
+            100% {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        .animate-slide-up {
+            animation: slideUp 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+
+        @keyframes slideUp {
+            0% {
+                opacity: 0;
+                transform: translateY(40px);
+            }
+
+            100% {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        .btn-press:active {
+            transform: scale(0.95);
+        }
+
+        .numkey:active {
+            transform: scale(0.92);
+            background-color: #E5E7EB;
+        }
+
+        input:focus {
+            outline: none;
+        }
+
+        ::-webkit-scrollbar {
+            width: 8px;
+        }
+
+        ::-webkit-scrollbar-track {
+            background: #F3F4F6;
+            border-radius: 4px;
+        }
+
+        ::-webkit-scrollbar-thumb {
+            background: #D1D5DB;
+            border-radius: 4px;
+        }
+
+        ::-webkit-scrollbar-thumb:hover {
+            background: #9CA3AF;
+        }
+    </style>
+</head>
+
+<body class="bg-gray-50 min-h-screen">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        // ==========================================
+        // タイムカード打刻くん - React Application
+        // (サーバーAPI版)
+        // ==========================================
+        const { useState, useEffect, useRef, useCallback } = React;
+
+        // ---- API Helper ----
+        const api = {
+            async getUsers() {
+                const res = await fetch('/api/users');
+                return res.json();
+            },
+            async registerUser(userId, name) {
+                const res = await fetch('/api/users', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ userId, name }),
+                });
+                return res.json();
+            },
+            async getRecords() {
+                const res = await fetch('/api/records');
+                return res.json();
+            },
+            async clockAction(userId, type) {
+                const res = await fetch('/api/records', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ userId, type }),
+                });
+                return res.json();
+            },
+            async updateRecord(id, clockIn, clockOut) {
+                const res = await fetch(`/api/records/${id}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ clockIn, clockOut }),
+                });
+                return res.json();
+            },
+            async deleteRecord(id) {
+                const res = await fetch(`/api/records/${id}`, {
+                    method: 'DELETE',
+                });
+                return res.json();
+            },
+            async getSettings() {
+                const res = await fetch('/api/settings');
+                return res.json();
+            },
+            async updateSettings(settings) {
+                const res = await fetch('/api/settings', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(settings),
+                });
+                return res.json();
+            },
+        };
+
+        // ---- Utility Functions ----
+        function formatTime(date) {
+            return date.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        }
+
+        function formatDate(date) {
+            return `${date.getMonth() + 1}/${date.getDate()}`;
+        }
+
+        function formatDateFull(date) {
+            const y = date.getFullYear();
+            const m = String(date.getMonth() + 1).padStart(2, '0');
+            const d = String(date.getDate()).padStart(2, '0');
+            return `${y}-${m}-${d}`;
+        }
+
+        function formatTimeHM(date) {
+            return date.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
+        }
+
+        // ---- Clock Component ----
+        function Clock() {
+            const [now, setNow] = useState(new Date());
+            useEffect(() => {
+                const timer = setInterval(() => setNow(new Date()), 1000);
+                return () => clearInterval(timer);
+            }, []);
+
+            const weekdays = ['日', '月', '火', '水', '木', '金', '土'];
+            const weekday = weekdays[now.getDay()];
+            const weekdayColor = now.getDay() === 0 ? 'text-red-500' : now.getDay() === 6 ? 'text-blue-500' : 'text-gray-500';
+
+            return (
+                <div className="text-center mb-4 animate-fade-in">
+                    <div className="text-gray-400 text-lg font-medium tracking-wide">
+                        {now.getFullYear()}年{now.getMonth() + 1}月{now.getDate()}日
+                        <span className={`ml-1 ${weekdayColor}`}>({weekday})</span>
+                    </div>
+                    <div className="font-mono text-7xl md:text-8xl font-bold text-gray-800 tracking-tight leading-none mt-1">
+                        {formatTime(now)}
+                    </div>
+                </div>
+            );
+        }
+
+        // ---- NumPad Component ----
+        function NumPad({ value, onChange, maxLength = 6 }) {
+            const handlePress = (num) => {
+                if (value.length < maxLength) {
+                    onChange(value + num);
+                }
+            };
+            const handleDelete = () => {
+                onChange(value.slice(0, -1));
+            };
+            const handleClear = () => {
+                onChange('');
+            };
+
+            const keys = [
+                ['1', '2', '3'],
+                ['4', '5', '6'],
+                ['7', '8', '9'],
+                ['C', '0', '←'],
+            ];
+
+            return (
+                <div className="w-full max-w-sm mx-auto">
+                    {/* ID Display */}
+                    <div className="mb-4 relative">
+                        <div className="text-center text-sm text-gray-400 font-medium mb-1 tracking-widest">社員ID（6桁）</div>
+                        <div className="flex justify-center items-center gap-2">
+                            {Array.from({ length: 6 }).map((_, i) => (
+                                <div
+                                    key={i}
+                                    className={`w-12 h-16 md:w-14 md:h-18 rounded-xl border-2 flex items-center justify-center text-3xl md:text-4xl font-bold transition-all duration-200 ${i < value.length
+                                        ? 'border-blue-400 bg-blue-50 text-gray-800 shadow-sm'
+                                        : i === value.length
+                                            ? 'border-blue-400 bg-white animate-pulse'
+                                            : 'border-gray-200 bg-gray-50 text-gray-300'
+                                        }`}
+                                >
+                                    {value[i] || ''}
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+
+                    {/* Numpad Grid */}
+                    <div className="grid grid-cols-3 gap-2">
+                        {keys.flat().map((key) => (
+                            <button
+                                key={key}
+                                onClick={() => {
+                                    if (key === 'C') handleClear();
+                                    else if (key === '←') handleDelete();
+                                    else handlePress(key);
+                                }}
+                                className={`numkey h-16 md:h-18 rounded-2xl text-2xl md:text-3xl font-bold transition-all duration-150 select-none ${key === 'C'
+                                    ? 'bg-gray-200 text-gray-500 hover:bg-gray-300'
+                                    : key === '←'
+                                        ? 'bg-gray-200 text-gray-500 hover:bg-gray-300'
+                                        : 'bg-white text-gray-700 border border-gray-200 hover:bg-gray-50 shadow-sm'
+                                    }`}
+                            >
+                                {key}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+            );
+        }
+
+        // ---- Popup / Modal Component ----
+        function Popup({ open, onClose, children }) {
+            if (!open) return null;
+            return (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm" onClick={onClose}>
+                    <div className="animate-pop bg-white rounded-3xl shadow-2xl p-8 mx-4 max-w-md w-full text-center" onClick={e => e.stopPropagation()}>
+                        {children}
+                    </div>
+                </div>
+            );
+        }
+
+        // ---- Name Registration Modal ----
+        function NameRegistration({ open, onRegister, onCancel, userId }) {
+            const [name, setName] = useState('');
+            if (!open) return null;
+            return (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
+                    <div className="animate-slide-up bg-white rounded-3xl shadow-2xl p-8 mx-4 max-w-md w-full">
+                        <div className="text-center mb-6">
+                            <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-blue-100 mb-4">
+                                <svg className="w-8 h-8 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                                </svg>
+                            </div>
+                            <h3 className="text-2xl font-bold text-gray-800">はじめまして！</h3>
+                            <p className="text-gray-500 mt-2">
+                                ID: <span className="font-mono font-bold text-blue-600">{userId}</span>
+                            </p>
+                            <p className="text-gray-500">お名前を登録してください</p>
+                        </div>
+                        <input
+                            type="text"
+                            value={name}
+                            onChange={e => setName(e.target.value)}
+                            placeholder="お名前を入力"
+                            className="w-full text-2xl text-center py-4 px-6 border-2 border-gray-200 rounded-2xl focus:border-blue-400 focus:ring-4 focus:ring-blue-100 transition-all mb-6"
+                            autoFocus
+                        />
+                        <div className="flex gap-3">
+                            <button
+                                onClick={onCancel}
+                                className="flex-1 py-4 rounded-2xl text-xl font-bold text-gray-500 bg-gray-100 hover:bg-gray-200 btn-press transition-all"
+                            >
+                                キャンセル
+                            </button>
+                            <button
+                                onClick={() => { if (name.trim()) onRegister(name.trim()); }}
+                                disabled={!name.trim()}
+                                className="flex-1 py-4 rounded-2xl text-xl font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:bg-gray-300 disabled:cursor-not-allowed btn-press transition-all shadow-lg shadow-blue-200"
+                            >
+                                登録する
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        // ---- Password Modal ----
+        function PasswordModal({ open, onSuccess, onCancel }) {
+            const [pw, setPw] = useState('');
+            const [error, setError] = useState(false);
+            if (!open) return null;
+
+            const handleSubmit = () => {
+                if (pw === '9999') {
+                    setPw('');
+                    setError(false);
+                    onSuccess();
+                } else {
+                    setError(true);
+                    setPw('');
+                }
+            };
+
+            return (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
+                    <div className="animate-slide-up bg-white rounded-3xl shadow-2xl p-8 mx-4 max-w-sm w-full">
+                        <div className="text-center mb-6">
+                            <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-amber-100 mb-4">
+                                <svg className="w-8 h-8 text-amber-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                                </svg>
+                            </div>
+                            <h3 className="text-2xl font-bold text-gray-800">管理者パスワード</h3>
+                            <p className="text-gray-500 mt-1">4桁のパスワードを入力</p>
+                        </div>
+                        <input
+                            type="password"
+                            value={pw}
+                            onChange={e => { setPw(e.target.value); setError(false); }}
+                            onKeyDown={e => { if (e.key === 'Enter') handleSubmit(); }}
+                            maxLength={4}
+                            className={`w-full text-3xl text-center py-4 px-6 border-2 rounded-2xl tracking-[1em] transition-all mb-2 ${error ? 'border-red-400 bg-red-50 focus:ring-red-100' : 'border-gray-200 focus:border-amber-400 focus:ring-4 focus:ring-amber-100'
+                                }`}
+                            autoFocus
+                        />
+                        {error && <p className="text-red-500 text-center text-sm mb-4">パスワードが違います</p>}
+                        <div className="flex gap-3 mt-4">
+                            <button
+                                onClick={() => { setPw(''); setError(false); onCancel(); }}
+                                className="flex-1 py-4 rounded-2xl text-xl font-bold text-gray-500 bg-gray-100 hover:bg-gray-200 btn-press transition-all"
+                            >
+                                戻る
+                            </button>
+                            <button
+                                onClick={handleSubmit}
+                                className="flex-1 py-4 rounded-2xl text-xl font-bold text-white bg-amber-500 hover:bg-amber-600 btn-press transition-all shadow-lg shadow-amber-200"
+                            >
+                                ログイン
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        // ---- Admin Panel ----
+        function AdminPanel({ onBack }) {
+            const [records, setRecords] = useState([]);
+            const [users, setUsers] = useState({});
+            const [editingId, setEditingId] = useState(null);
+            const [editValues, setEditValues] = useState({});
+            const [filterDate, setFilterDate] = useState(formatDateFull(new Date()));
+            const [filterName, setFilterName] = useState('');
+            const [settings, setSettings] = useState({ shiftUrl: '' });
+            const [showSettings, setShowSettings] = useState(false);
+            const [settingsUrl, setSettingsUrl] = useState('');
+            const [loading, setLoading] = useState(true);
+
+            const loadAllData = useCallback(async () => {
+                try {
+                    const [r, u, s] = await Promise.all([
+                        api.getRecords(),
+                        api.getUsers(),
+                        api.getSettings(),
+                    ]);
+                    setRecords(r);
+                    setUsers(u);
+                    setSettings(s);
+                    setSettingsUrl(s.shiftUrl || '');
+                } catch (e) {
+                    console.error('Failed to load data:', e);
+                } finally {
+                    setLoading(false);
+                }
+            }, []);
+
+            useEffect(() => { loadAllData(); }, [loadAllData]);
+
+            const filtered = records.filter(r => {
+                const dateMatch = !filterDate || r.date === filterDate;
+                const nameMatch = !filterName || (users[r.userId] || '').includes(filterName);
+                return dateMatch && nameMatch;
+            }).sort((a, b) => {
+                if (a.date !== b.date) return b.date.localeCompare(a.date);
+                return (a.clockIn || '').localeCompare(b.clockIn || '');
+            });
+
+            const startEdit = (record) => {
+                setEditingId(record.id);
+                setEditValues({ clockIn: record.clockIn || '', clockOut: record.clockOut || '' });
+            };
+
+            const saveEdit = async (recordId) => {
+                await api.updateRecord(recordId, editValues.clockIn, editValues.clockOut);
+                const updated = records.map(r =>
+                    r.id === recordId ? { ...r, clockIn: editValues.clockIn, clockOut: editValues.clockOut } : r
+                );
+                setRecords(updated);
+                setEditingId(null);
+            };
+
+            const deleteRecord = async (recordId) => {
+                if (!confirm('この記録を削除しますか？')) return;
+                await api.deleteRecord(recordId);
+                setRecords(records.filter(r => r.id !== recordId));
+            };
+
+            const downloadCSV = () => {
+                const BOM = '\uFEFF';
+                const header = '日付,社員ID,名前,出勤時間,退勤時間\n';
+                const rows = filtered.map(r =>
+                    `${r.date},${r.userId},${users[r.userId] || '未登録'},${r.clockIn || ''},${r.clockOut || ''}`
+                ).join('\n');
+                const blob = new Blob([BOM + header + rows], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `タイムカード_${filterDate || '全期間'}.csv`;
+                a.click();
+                URL.revokeObjectURL(url);
+            };
+
+            const saveSettings = async () => {
+                const newSettings = { ...settings, shiftUrl: settingsUrl };
+                await api.updateSettings(newSettings);
+                setSettings(newSettings);
+                setShowSettings(false);
+            };
+
+            if (loading) {
+                return (
+                    <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+                        <div className="text-center">
+                            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500 mx-auto mb-4"></div>
+                            <p className="text-gray-500 text-lg">読み込み中...</p>
+                        </div>
+                    </div>
+                );
+            }
+
+            return (
+                <div className="min-h-screen bg-gray-50">
+                    {/* Header */}
+                    <div className="bg-white border-b border-gray-200 sticky top-0 z-10">
+                        <div className="max-w-5xl mx-auto px-4 py-4 flex items-center justify-between">
+                            <button onClick={onBack} className="flex items-center gap-2 text-gray-500 hover:text-gray-700 transition-colors btn-press">
+                                <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 19l-7-7 7-7" />
+                                </svg>
+                                <span className="text-lg font-bold">戻る</span>
+                            </button>
+                            <h1 className="text-xl font-bold text-gray-800">管理者メニュー</h1>
+                            <button onClick={() => setShowSettings(true)} className="p-2 rounded-xl hover:bg-gray-100 transition-colors" title="設定">
+                                <svg className="w-6 h-6 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                                </svg>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div className="max-w-5xl mx-auto px-4 py-6">
+                        {/* Filters */}
+                        <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5 mb-6 animate-fade-in">
+                            <div className="flex flex-wrap gap-4 items-end">
+                                <div className="flex-1 min-w-[180px]">
+                                    <label className="block text-sm font-medium text-gray-500 mb-1">日付で絞り込み</label>
+                                    <input type="date" value={filterDate} onChange={e => setFilterDate(e.target.value)}
+                                        className="w-full px-4 py-3 text-lg border-2 border-gray-200 rounded-xl focus:border-blue-400 focus:ring-4 focus:ring-blue-100 transition-all" />
+                                </div>
+                                <div className="flex-1 min-w-[180px]">
+                                    <label className="block text-sm font-medium text-gray-500 mb-1">名前で検索</label>
+                                    <input type="text" value={filterName} onChange={e => setFilterName(e.target.value)} placeholder="名前を入力..."
+                                        className="w-full px-4 py-3 text-lg border-2 border-gray-200 rounded-xl focus:border-blue-400 focus:ring-4 focus:ring-blue-100 transition-all" />
+                                </div>
+                                <button onClick={() => { setFilterDate(''); setFilterName(''); }}
+                                    className="px-6 py-3 text-lg font-bold text-gray-500 bg-gray-100 rounded-xl hover:bg-gray-200 btn-press transition-all">
+                                    クリア
+                                </button>
+                                <button onClick={downloadCSV}
+                                    className="px-6 py-3 text-lg font-bold text-white bg-emerald-500 rounded-xl hover:bg-emerald-600 btn-press transition-all shadow-lg shadow-emerald-200 flex items-center gap-2">
+                                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                                    </svg>
+                                    CSV出力
+                                </button>
+                            </div>
+                        </div>
+
+                        <div className="mb-4 text-gray-400 text-sm font-medium">{filtered.length} 件の記録</div>
+
+                        {/* Records Table */}
+                        <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden animate-fade-in">
+                            {filtered.length === 0 ? (
+                                <div className="p-12 text-center text-gray-400">
+                                    <svg className="w-16 h-16 mx-auto mb-4 text-gray-200" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                                    </svg>
+                                    <p className="text-xl">記録がありません</p>
+                                </div>
+                            ) : (
+                                <div className="overflow-x-auto">
+                                    <table className="w-full">
+                                        <thead>
+                                            <tr className="bg-gray-50 border-b border-gray-200">
+                                                <th className="text-left py-4 px-5 text-sm font-bold text-gray-500 tracking-wider">日付</th>
+                                                <th className="text-left py-4 px-5 text-sm font-bold text-gray-500 tracking-wider">ID</th>
+                                                <th className="text-left py-4 px-5 text-sm font-bold text-gray-500 tracking-wider">名前</th>
+                                                <th className="text-left py-4 px-5 text-sm font-bold text-gray-500 tracking-wider">出勤</th>
+                                                <th className="text-left py-4 px-5 text-sm font-bold text-gray-500 tracking-wider">退勤</th>
+                                                <th className="text-center py-4 px-5 text-sm font-bold text-gray-500 tracking-wider">操作</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {filtered.map(record => (
+                                                <tr key={record.id} className="border-b border-gray-100 hover:bg-gray-50 transition-colors">
+                                                    <td className="py-4 px-5 text-base font-medium text-gray-600">{record.date}</td>
+                                                    <td className="py-4 px-5 text-base font-mono text-gray-500">{record.userId}</td>
+                                                    <td className="py-4 px-5 text-base font-bold text-gray-800">{users[record.userId] || '未登録'}</td>
+                                                    <td className="py-4 px-5">
+                                                        {editingId === record.id ? (
+                                                            <input type="time" value={editValues.clockIn}
+                                                                onChange={e => setEditValues({ ...editValues, clockIn: e.target.value })}
+                                                                className="px-3 py-2 border-2 border-blue-300 rounded-xl text-base focus:ring-4 focus:ring-blue-100" />
+                                                        ) : (
+                                                            <span className={`text-base font-bold ${record.clockIn ? 'text-blue-600' : 'text-gray-300'}`}>
+                                                                {record.clockIn || '---'}
+                                                            </span>
+                                                        )}
+                                                    </td>
+                                                    <td className="py-4 px-5">
+                                                        {editingId === record.id ? (
+                                                            <input type="time" value={editValues.clockOut}
+                                                                onChange={e => setEditValues({ ...editValues, clockOut: e.target.value })}
+                                                                className="px-3 py-2 border-2 border-red-300 rounded-xl text-base focus:ring-4 focus:ring-red-100" />
+                                                        ) : (
+                                                            <span className={`text-base font-bold ${record.clockOut ? 'text-red-600' : 'text-gray-300'}`}>
+                                                                {record.clockOut || '---'}
+                                                            </span>
+                                                        )}
+                                                    </td>
+                                                    <td className="py-4 px-5 text-center">
+                                                        {editingId === record.id ? (
+                                                            <div className="flex gap-2 justify-center">
+                                                                <button onClick={() => saveEdit(record.id)}
+                                                                    className="px-4 py-2 bg-blue-600 text-white rounded-xl text-sm font-bold hover:bg-blue-700 btn-press transition-all">
+                                                                    保存
+                                                                </button>
+                                                                <button onClick={() => setEditingId(null)}
+                                                                    className="px-4 py-2 bg-gray-200 text-gray-600 rounded-xl text-sm font-bold hover:bg-gray-300 btn-press transition-all">
+                                                                    取消
+                                                                </button>
+                                                            </div>
+                                                        ) : (
+                                                            <div className="flex gap-2 justify-center">
+                                                                <button onClick={() => startEdit(record)}
+                                                                    className="px-4 py-2 bg-amber-100 text-amber-700 rounded-xl text-sm font-bold hover:bg-amber-200 btn-press transition-all">
+                                                                    編集
+                                                                </button>
+                                                                <button onClick={() => deleteRecord(record.id)}
+                                                                    className="px-4 py-2 bg-red-100 text-red-600 rounded-xl text-sm font-bold hover:bg-red-200 btn-press transition-all">
+                                                                    削除
+                                                                </button>
+                                                            </div>
+                                                        )}
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+
+                    {/* Settings Modal */}
+                    {showSettings && (
+                        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
+                            <div className="animate-slide-up bg-white rounded-3xl shadow-2xl p-8 mx-4 max-w-md w-full">
+                                <h3 className="text-2xl font-bold text-gray-800 mb-6 text-center">⚙️ 設定</h3>
+                                <div className="mb-6">
+                                    <label className="block text-sm font-medium text-gray-500 mb-2">シフト表URL</label>
+                                    <input type="url" value={settingsUrl} onChange={e => setSettingsUrl(e.target.value)}
+                                        placeholder="https://example.com/shift"
+                                        className="w-full px-4 py-3 text-lg border-2 border-gray-200 rounded-xl focus:border-blue-400 focus:ring-4 focus:ring-blue-100 transition-all" />
+                                    <p className="text-xs text-gray-400 mt-2">メイン画面の「シフト表を確認」ボタンで開くURLを設定します。</p>
+                                </div>
+                                <div className="flex gap-3">
+                                    <button onClick={() => setShowSettings(false)}
+                                        className="flex-1 py-4 rounded-2xl text-xl font-bold text-gray-500 bg-gray-100 hover:bg-gray-200 btn-press transition-all">
+                                        キャンセル
+                                    </button>
+                                    <button onClick={saveSettings}
+                                        className="flex-1 py-4 rounded-2xl text-xl font-bold text-white bg-blue-600 hover:bg-blue-700 btn-press transition-all shadow-lg shadow-blue-200">
+                                        保存
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        }
+
+        // ---- Main App ----
+        function App() {
+            const [screen, setScreen] = useState('main');
+            const [inputId, setInputId] = useState('');
+            const [users, setUsers] = useState({});
+            const [settings, setSettings] = useState({ shiftUrl: '' });
+            const [showRegister, setShowRegister] = useState(false);
+            const [showPasswordModal, setShowPasswordModal] = useState(false);
+            const [popup, setPopup] = useState(null);
+
+            // Load initial data from API
+            useEffect(() => {
+                if (screen === 'main') {
+                    api.getUsers().then(setUsers).catch(console.error);
+                    api.getSettings().then(setSettings).catch(console.error);
+                }
+            }, [screen]);
+
+            const handleClockAction = async (type) => {
+                if (inputId.length !== 6) return;
+
+                if (!users[inputId]) {
+                    setShowRegister(true);
+                    return;
+                }
+
+                try {
+                    const result = await api.clockAction(inputId, type);
+                    const userName = users[inputId];
+                    const now = new Date();
+
+                    setPopup({ type, name: userName, time: result.time, date: formatDate(now) });
+
+                    setTimeout(() => {
+                        setPopup(null);
+                        setInputId('');
+                    }, 3000);
+                } catch (e) {
+                    console.error('Clock action failed:', e);
+                    alert('打刻に失敗しました。もう一度お試しください。');
+                }
+            };
+
+            const handleRegister = async (name) => {
+                try {
+                    await api.registerUser(inputId, name);
+                    setUsers({ ...users, [inputId]: name });
+                    setShowRegister(false);
+                } catch (e) {
+                    console.error('Registration failed:', e);
+                    alert('登録に失敗しました。もう一度お試しください。');
+                }
+            };
+
+            const openShiftUrl = () => {
+                const url = settings.shiftUrl;
+                if (url) {
+                    window.open(url, '_blank');
+                } else {
+                    alert('シフト表のURLが設定されていません。\n管理者メニューの設定から登録してください。');
+                }
+            };
+
+            if (screen === 'admin') {
+                return <AdminPanel onBack={() => setScreen('main')} />;
+            }
+
+            const isIdComplete = inputId.length === 6;
+            const currentUserName = users[inputId];
+
+            return (
+                <div className="min-h-screen bg-gradient-to-b from-gray-50 to-gray-100 flex flex-col">
+                    {/* Top Bar */}
+                    <div className="bg-white/80 backdrop-blur-md border-b border-gray-200/50 px-4 py-3 flex items-center justify-between sticky top-0 z-10">
+                        <div className="flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center shadow-lg shadow-blue-200">
+                                <svg className="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                </svg>
+                            </div>
+                            <span className="text-xl font-bold text-gray-800 tracking-tight">タイムカード打刻くん</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                            <button onClick={openShiftUrl}
+                                className="px-4 py-2.5 text-sm font-bold text-blue-600 bg-blue-50 rounded-xl hover:bg-blue-100 btn-press transition-all flex items-center gap-1.5">
+                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                                </svg>
+                                シフト表
+                            </button>
+                            <button onClick={() => setShowPasswordModal(true)}
+                                className="px-4 py-2.5 text-sm font-bold text-gray-500 bg-gray-100 rounded-xl hover:bg-gray-200 btn-press transition-all flex items-center gap-1.5">
+                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                                </svg>
+                                管理者
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* Main Content */}
+                    <div className="flex-1 flex flex-col items-center justify-center px-4 py-6">
+                        <Clock />
+
+                        {isIdComplete && currentUserName && (
+                            <div className="animate-fade-in mb-4 text-center">
+                                <span className="inline-block px-6 py-2 bg-blue-50 text-blue-700 rounded-full text-xl font-bold">
+                                    👤 {currentUserName} さん
+                                </span>
+                            </div>
+                        )}
+
+                        <NumPad value={inputId} onChange={setInputId} />
+
+                        {/* Action Buttons */}
+                        <div className="w-full max-w-sm mx-auto mt-6 flex gap-4">
+                            <button onClick={() => handleClockAction('clockin')} disabled={!isIdComplete}
+                                className={`flex-1 py-6 rounded-2xl text-2xl md:text-3xl font-black tracking-wider transition-all duration-200 btn-press ${isIdComplete
+                                    ? 'bg-gradient-to-b from-blue-500 to-blue-600 text-white shadow-xl shadow-blue-300/50 hover:from-blue-600 hover:to-blue-700 active:shadow-md'
+                                    : 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                                    }`}>
+                                <div className="flex flex-col items-center gap-1">
+                                    <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M11 16l-4-4m0 0l4-4m-4 4h14m-5 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h7a3 3 0 013 3v1" />
+                                    </svg>
+                                    出 勤
+                                </div>
+                            </button>
+                            <button onClick={() => handleClockAction('clockout')} disabled={!isIdComplete}
+                                className={`flex-1 py-6 rounded-2xl text-2xl md:text-3xl font-black tracking-wider transition-all duration-200 btn-press ${isIdComplete
+                                    ? 'bg-gradient-to-b from-red-500 to-red-600 text-white shadow-xl shadow-red-300/50 hover:from-red-600 hover:to-red-700 active:shadow-md'
+                                    : 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                                    }`}>
+                                <div className="flex flex-col items-center gap-1">
+                                    <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H4a3 3 0 01-3-3V7a3 3 0 013-3h6a3 3 0 013 3v1" />
+                                    </svg>
+                                    退 勤
+                                </div>
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* Success Popup */}
+                    <Popup open={!!popup} onClose={() => { setPopup(null); setInputId(''); }}>
+                        {popup && (
+                            <div>
+                                <div className={`inline-flex items-center justify-center w-20 h-20 rounded-full ${popup.type === 'clockin' ? 'bg-blue-100' : 'bg-red-100'
+                                    } mb-4`}>
+                                    <svg className={`w-10 h-10 ${popup.type === 'clockin' ? 'text-blue-600' : 'text-red-600'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7" />
+                                    </svg>
+                                </div>
+                                <h3 className={`text-3xl font-black mb-2 ${popup.type === 'clockin' ? 'text-blue-600' : 'text-red-600'}`}>
+                                    {popup.type === 'clockin' ? '出勤' : '退勤'}打刻完了
+                                </h3>
+                                <p className="text-2xl font-bold text-gray-800 mb-1">
+                                    {popup.name}さん、{popup.type === 'clockin' ? 'おはようございます！' : 'おつかれさまでした！'}
+                                </p>
+                                <p className="text-xl text-gray-500">
+                                    {popup.date} {popup.time}
+                                </p>
+                                <div className="mt-6 text-gray-300 text-sm">3秒後に自動で閉じます</div>
+                            </div>
+                        )}
+                    </Popup>
+
+                    {/* Name Registration Modal */}
+                    <NameRegistration
+                        open={showRegister}
+                        userId={inputId}
+                        onRegister={handleRegister}
+                        onCancel={() => setShowRegister(false)}
+                    />
+
+                    {/* Password Modal */}
+                    <PasswordModal
+                        open={showPasswordModal}
+                        onSuccess={() => { setShowPasswordModal(false); setScreen('admin'); }}
+                        onCancel={() => setShowPasswordModal(false)}
+                    />
+                </div>
+            );
+        }
+
+        // ---- Render ----
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+
+</body>
+
+</html>

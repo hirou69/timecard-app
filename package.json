@@ -1,0 +1,13 @@
+{
+  "name": "timecard-app",
+  "version": "1.0.0",
+  "description": "タイムカード打刻くん（サーバー版）",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.0",
+    "pg": "^8.13.0"
+  }
+}
